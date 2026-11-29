@@ -216,7 +216,10 @@ let aead_decrypt #w output input input_len data data_len key nonce tag =
       // If the computed mac matches the mac given, decrypt the ciphertext and return 0
       chacha20_encrypt #w input_len output input key nonce 1ul;
       0ul
-    ) else 1ul // Macs do not agree, do not decrypt
+    ) else (
+  memset output (u8 0) input_len;
+  1ul
+)
   in
   pop_frame();
   res
