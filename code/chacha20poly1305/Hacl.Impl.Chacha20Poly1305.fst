@@ -217,7 +217,7 @@ let aead_decrypt #w output input input_len data data_len key nonce tag =
       chacha20_encrypt #w input_len output input key nonce 1ul;
       0ul
     ) else (
-  memset output (u8 0) input_len;
+  memset (output <: lbuffer uint8 input_len) (u8 0) input_len;
   1ul
 )
   in
