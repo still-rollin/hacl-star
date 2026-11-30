@@ -1,0 +1,28 @@
+name: Verify HACL mutant
+
+on:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nix
+        shell: bash
+        run: |
+          curl --proto '=https' --tlsv1.2 -L https://nixos.org/nix/install \
+            | sh -s -- --no-daemon
+          echo "$HOME/.nix-profile/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.config/nix"
+          printf 'experimental-features = nix-command flakes\n' \
+            >> "$HOME/.config/nix/nix.conf"
+
+      - name: Verify mutant
+        shell: bash
+        run: |
+          . "$HOME/.nix-profile/etc/profile.d/nix.sh"
+          nix develop --command sh -lc 'HACL_HOME="$PWD" make code-verify'
