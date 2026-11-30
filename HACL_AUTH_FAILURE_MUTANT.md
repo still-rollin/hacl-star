@@ -1,20 +1,39 @@
-# Authentication-failure experiment in HACL*
+# Authentication-failure output contract in HACL*
 
-## What I tested
+## Summary
 
-I looked at the ChaCha20-Poly1305 decryption code in HACL*. The public API says that if authentication fails, the function returns failure and does not change the output buffer.
+This experiment found a gap between the documented behavior of HACL*'s
+ChaCha20-Poly1305 decryption API and the formal postcondition used to verify
+its shared implementation.
 
-I wanted to check whether this “output stays unchanged” rule is also part of the formal specification checked by F*.
+The [public API documentation](https://github.com/still-rollin/hacl-star/blob/8062b6c/code/chacha20poly1305/Hacl.Chacha20Poly1305_32.fst#L34-L40)
+says that, when authentication fails, decryption returns an error and leaves
+the caller-provided output buffer unchanged. I made an intentionally incorrect
+experimental change that zeroes that output buffer before returning the
+authentication error. F* accepted the changed program. A separate runtime test
+then showed that the extracted C code really does zero the buffer.
 
-## The change
+This is evidence of a specification/API-contract gap. It is **not** evidence
+that the released upstream implementation currently corrupts output on
+authentication failure: the output-zeroing change exists only in this
+experimental fork.
 
-For this experiment, I changed the authentication-failure branch in:
+## Question
+
+Is the documented promise that failed decryption leaves `output` unchanged an
+intended API guarantee? If it is, the shared formal contract should require it.
+If it is not intended, the documentation should not make that promise.
+
+## Experimental change
+
+The modified function is in:
 
 ```text
 code/chacha20poly1305/Hacl.Impl.Chacha20Poly1305.fst
 ```
 
-Instead of only returning failure, it now fills the output buffer with zeroes before returning failure:
+Its authentication-failure branch was changed from returning an error alone to
+zeroing the output buffer and then returning the same error:
 
 ```fstar
 ) else (
@@ -23,41 +42,102 @@ Instead of only returning failure, it now fills the output buffer with zeroes be
 )
 ```
 
-This is intentionally incorrect according to the documented API behavior. It is only present in this experimental fork.
+This deliberately contradicts the documented unchanged-output behavior. It is
+not proposed as a production change.
 
-## What happened
+## Formal-verification result
 
-I ran HACL*'s `make code-verify` command in GitHub Actions.
+The mutated source was checked with HACL*'s ordinary full verification command:
 
-The verification completed successfully.
+```text
+HACL_HOME="$PWD" make code-verify
+```
 
-- Commit tested: `8062b6c`
-- Workflow: `Verify HACL mutant #2`
-- Result: success
-- Time taken: 2 hours 18 minutes 30 seconds
+The check completed successfully.
 
-## Why it still verified
+| Item | Evidence |
+| --- | --- |
+| Mutated commit | [`8062b6c`](https://github.com/still-rollin/hacl-star/commit/8062b6c) |
+| Verification run | [Verify HACL mutant #2](https://github.com/still-rollin/hacl-star/actions/runs/46297221487) |
+| Outcome | Success |
+| Duration | 2 hours 18 minutes 30 seconds |
 
-The formal postcondition allows the function to modify `output`:
+The verification run above is the formal-verification evidence. It was not run
+with admitted solver obligations.
+
+## Why F* accepted the mutation
+
+The [common postcondition](https://github.com/still-rollin/hacl-star/blob/8062b6c/code/chacha20poly1305/Hacl.Impl.Chacha20Poly1305.fst#L177-L198)
+permits the function to modify `output`:
 
 ```fstar
 modifies1 output h0 h1
 ```
 
-For the failure result, the contract only says that decryption did not produce plaintext:
+On the failure branch, it only says that no plaintext was produced:
 
 ```fstar
 | 1ul -> None? plain
 ```
 
-It does not say that `output` after the call must equal `output` before the call.
+It does not require the final contents of `output` to equal its initial
+contents. Therefore both of these implementations satisfy the present formal
+contract:
 
-Because of that, F* accepts an implementation that returns failure and overwrites output.
+1. return failure without changing `output`;
+2. zero `output`, then return failure.
 
-## Conclusion
+F* did what it was asked to do: it proved that the code satisfies this weaker
+contract.
 
-This is not a failure of F* or formal verification. F* verified that the code satisfies the specification it was given.
+## Runtime confirmation
 
-The experiment shows that the specification is weaker than the documented API behavior. The API promises that failed decryption leaves output unchanged, but that promise is not currently required by this shared formal contract.
+To make sure the change was not dead code, I added a focused C test. It fills
+the output buffer with `0xA5`, corrupts one byte of an otherwise valid
+authentication tag, calls decryption, and prints the buffer before and after
+the call.
 
-A stronger failure condition would explicitly require the output buffer to be unchanged.
+The runtime build used the same mutated F* source, generated the full HACL*
+C distribution, compiled HACL*'s normal handwritten test target, and executed
+it in GitHub Actions. `ADMIT=1` was used only during this build-and-extract
+step to avoid repeating the already successful solver run above; it is not
+formal-verification evidence.
+
+| Item | Evidence |
+| --- | --- |
+| Runtime run | [Run HACL mutant runtime demo #4](https://github.com/still-rollin/hacl-star/actions/runs/46496317076/job/142122074469#logs) |
+| Outcome | Success |
+| Duration | 2 hours 14 minutes 15 seconds |
+
+Observed output:
+
+```text
+Authentication-failure mutant demo:
+output before: A5 A5 A5 A5 A5 A5 A5 A5 A5 A5 A5 A5 A5 A5 A5 A5 ...
+output after:  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ...
+status: 1 (expected 1)
+all output bytes zeroed: yes
+```
+
+The runtime result confirms that the formally accepted mutation becomes
+observable behavior in the generated C implementation.
+
+## Scope and limits
+
+- The original HACL* implementation was not shown to violate its behavior; the
+  output mutation was introduced deliberately for this experiment.
+- This experiment concerns one shared ChaCha20-Poly1305 decryption contract.
+  It does not establish that every HACL* API has an incomplete specification.
+- It does not show a cryptographic break, a memory-safety issue, or a confirmed
+  vulnerability in an upstream release.
+- The result is about completeness of an API-level property. Formal
+  verification still provides the guarantees that are written into the formal
+  specification.
+
+## Suggested resolution
+
+If unchanged output on authentication failure is intended, strengthen the
+failure postcondition to preserve the pre-state of `output` (or state an
+equivalent frame property), then add a regression test for it. If the API is
+instead meant to leave output unspecified on failure, revise the public
+documentation to say so clearly.
