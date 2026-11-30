@@ -1,0 +1,25 @@
+name: Run HACL mutant runtime demo
+
+on:
+  workflow_dispatch:
+
+jobs:
+  demo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Nix
+        shell: bash
+        run: |
+          curl --proto '=https' --tlsv1.2 -L https://nixos.org/nix/install \
+            | sh -s -- --no-daemon
+          echo "$HOME/.nix-profile/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.config/nix"
+          printf 'experimental-features = nix-command flakes\n' \
+            >> "$HOME/.config/nix/nix.conf"
+      - name: Build and run the focused mutant demo
+        shell: bash
+        run: |
+          . "$HOME/.nix-profile/etc/profile.d/nix.sh"
+          nix develop --command sh -lc 'HACL_HOME="$PWD" make -C code/chacha20poly1305 test'

@@ -26,6 +26,57 @@ print_result(int in_len, uint8_t* comp, uint8_t* exp)
   return compare_and_print(in_len, comp, exp);
 }
 
+static void
+print_prefix(const char *label, const uint8_t *bytes, size_t len)
+{
+  size_t shown = len < 16 ? len : 16;
+  printf("%s", label);
+  for (size_t i = 0; i < shown; i++)
+    printf("%02X ", bytes[i]);
+  if (len > shown)
+    printf("...");
+  printf("\n");
+}
+
+/*
+ * EXPERIMENTAL MUTANT DEMO
+ *
+ * This is intentionally expected to succeed only with the F* mutant that
+ * zeroes output after a failed authentication check. It gives a visible
+ * runtime demonstration of the formally verified contract-gap experiment.
+ */
+static bool
+run_auth_failure_mutant_demo(const chacha20poly1305_test_vector *vector)
+{
+  uint8_t output[vector->input_len];
+  uint8_t bad_tag[16];
+  memcpy(bad_tag, vector->tag, sizeof bad_tag);
+  bad_tag[0] ^= 0x01;
+  memset(output, 0xA5, sizeof output);
+
+  printf("\nAuthentication-failure mutant demo:\n");
+  print_prefix("output before: ", output, sizeof output);
+
+  int status = Hacl_AEAD_Chacha20Poly1305_decrypt(
+    output,
+    vector->cipher,
+    vector->input_len,
+    vector->aad,
+    vector->aad_len,
+    (uint8_t *)vector->key,
+    (uint8_t *)vector->nonce,
+    bad_tag);
+
+  print_prefix("output after:  ", output, sizeof output);
+  printf("status: %d (expected 1)\n", status);
+
+  bool zeroed = status == 1;
+  for (size_t i = 0; i < sizeof output; i++)
+    zeroed = zeroed && output[i] == 0;
+  printf("all output bytes zeroed: %s\n", zeroed ? "yes" : "no");
+  return zeroed;
+}
+
 bool
 print_test(int in_len,
            uint8_t* in,
@@ -76,6 +127,8 @@ main()
                      vectors[i].tag,
                      vectors[i].cipher);
   }
+
+  ok &= run_auth_failure_mutant_demo(&vectors[0]);
 
   uint8_t plain[SIZE];
   uint8_t cipher[SIZE];
